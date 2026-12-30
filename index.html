@@ -1,0 +1,62 @@
+<!doctype html><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><title>RiceDesk</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f6f6ef;color:#193a30;font:15px system-ui}header{background:#103f34;color:white;padding:21px 6%;font-size:22px;font-weight:700}header span{float:right;font:14px system-ui;color:#cfedcc;margin-top:6px}main{width:min(1150px,92%);margin:42px auto}h1{font-size:34px;letter-spacing:-1px;margin:0}section,article,dialog{background:white;border:1px solid #dee3da;border-radius:16px;padding:22px;color:inherit}aside{display:grid;grid-template-columns:repeat(4,1fr);gap:14px;margin:26px 0}article:first-child{background:#175444;color:white}article:last-child{background:#fbe9bc}strong{display:block;font-size:26px;margin-top:12px;overflow-wrap:anywhere}nav{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}button,input,select{padding:11px 14px;border:1px solid #d6ded7;border-radius:9px;background:white;color:inherit;font:inherit}button{cursor:pointer;font-weight:600}button:hover{background:#edf4eb}.on{background:#175444!important;color:white}table{border-collapse:collapse;width:100%;text-align:left;white-space:nowrap;margin-top:20px}td,th{padding:15px 12px;border-bottom:1px solid #eee}th{background:#f5f7f4;font-size:13px;color:#547064}p{text-align:center;padding:36px;color:#637268}dialog{width:min(440px,96%)}dialog::backdrop{background:#05271f80}label{display:block;margin-bottom:13px}input,select{max-width:100%}label>*{display:block;width:100%;margin-top:5px}output{color:#a53816;display:block;margin:12px 0}b{color:#a45209}@media(max-width:780px){aside{grid-template-columns:1fr 1fr}article,section{padding:12px}strong{font-size:21px}}
+</style>
+<header>🌾 RiceDesk <span id=statusBox>Connecting…</span></header>
+<main><nav><h1>Rice inventory</h1><button class=on onclick="openForm('New')">＋ Add bag type</button></nav>
+<aside><article>Bags in stock<strong></strong></article><article>Total weight (kg)<strong></strong></article><article>Stock value (₹)<strong></strong></article><article>Low / empty types<strong></strong></article></aside>
+<section><nav><div><button id=inv onclick="view(false)">Inventory</button> <button id=hist onclick="view(true)">Movement history</button></div><div><input type=search id=query placeholder="Search rice or weight" oninput="draw()"> <button onclick="downloadCSV()">Export CSV</button></div></nav>
+<div style="overflow:auto"><table id=grid></table></div><p id=empty></p></section></main>
+<dialog id=modal><form id=form><h2 id=titleBox></h2><div id=fields>
+<label>Rice variety / brand<input name=name required maxlength=80 list=types></label>
+<datalist id=types><option>Ponni</option><option>Sona Masoori</option><option>Basmati</option><option>Idli Rice</option><option>Seeraga Samba</option><option>Matta</option><option>IR 64</option></datalist>
+<label>Weight per bag (kg)<input name=kg type=number min=.001 max=9999 step=.001 required></label>
+<label>Cost per bag (₹)<input name=cost type=number min=0 step=.01 required></label>
+<label>Low stock threshold (bags)<input name=min type=number min=0 required></label></div>
+<label><span id=qLabel></span><input name=qty id=qty type=number required></label>
+<label>Supplier, customer or reference (optional)<input name=note maxlength=90></label>
+<output id=err></output><nav><button type=button onclick="modal.close()">Cancel</button><button class=on id=submitBtn>Save</button></nav></form></dialog>
+<script>
+let rows=[],items=[],historyMode=false,op,id,last=null,headers={'X-Key':'TOKEN'}
+const fmt=n=>n.toLocaleString('en-IN',{maximumFractionDigits:3})
+function view(h){historyMode=h;draw()}
+function draw(){
+ inv.className=historyMode?'':'on';hist.className=historyMode?'on':''
+ let totals=[0,0,0,0]
+ for(let r of items){let n=+r[8];totals[0]+=n;totals[1]+=n*r[3];totals[2]+=n*r[4];totals[3]+=n<=+r[5]}
+ document.querySelectorAll('strong').forEach((e,i)=>e.textContent=fmt(totals[i]))
+ grid.replaceChildren()
+ let tr=grid.insertRow()
+ for(let t of (historyMode?['Date & time','Rice','Bag','Movement','Bags','Balance','Reference']:['Rice','Bag','Cost / bag','Bags left','Alert at','Status','Actions']))tr.appendChild(document.createElement('th')).textContent=t
+ for(let r of (historyMode?[...rows].reverse():items)){
+ if(!(r[2]+' '+r[3]+' kg').toLowerCase().includes(query.value.trim().toLowerCase()))continue
+ let line=grid.insertRow(),low=+r[8]<=+r[5]
+ for(let v of (historyMode?[new Date(r[0]).toLocaleString('en-IN'),r[2],r[3]+' kg',r[6],r[7],r[8],r[9]]:[r[2],r[3]+' kg','₹'+r[4],r[8],r[5],+r[8]===0?'Empty':low?'Low':'In stock']))line.insertCell().textContent=v
+ if(!historyMode){if(low)line.lastChild.style.color='#b44910'
+ let cell=line.insertCell();for(let action of ['In','Out']){let btn=document.createElement('button');btn.textContent='Stock '+action.toLowerCase();btn.onclick=()=>openForm(action,r);cell.append(btn,' ')}}
+ }
+ empty.hidden=grid.rows.length>1;empty.textContent=rows.length?'No matching records':'No stock recorded yet. Choose “Add bag type” to enter your first variety and opening balance.'
+}
+async function refresh(){
+ try{let res=await fetch('/stock',{headers});if(!res.ok)throw Error()
+ let data=await res.text();if(data!==last){last=data;rows=data?data.trimEnd().split('\n').map(s=>s.split('\t')):[];items=[...new Map(rows.map(r=>[r[1],r])).values()];draw()}
+ statusBox.textContent='● Live · Local'}catch{statusBox.textContent='Disconnected · Reload'}
+}
+function openForm(action,r){
+ form.reset();err.textContent='';op=action;id=r?.[1]||'';fields.hidden=!!r;fields.querySelectorAll('input').forEach(i=>i.disabled=!!r)
+ titleBox.textContent=r?'Stock '+action.toLowerCase()+' · '+r[2]+' ('+r[3]+' kg)':'Add bag type'
+ qLabel.textContent=r?'Bags ('+r[8]+' available)':'Opening stock (bags)';qty.min=r?1:0;modal.showModal()
+}
+form.onsubmit=async e=>{
+ e.preventDefault();submitBtn.disabled=true
+ try{let body=new URLSearchParams(new FormData(form));body.set('op',op);body.set('id',id)
+ let res=await fetch('/stock',{method:'POST',headers,body})
+ if(res.ok){modal.close();query.value='';await refresh();draw()}else err.textContent=await res.text()
+ }catch{err.textContent='Check history before retrying.'}finally{submitBtn.disabled=false}
+}
+function downloadCSV(){
+ let csv=[...grid.rows].map(r=>[...r.cells].slice(0,historyMode?7:6).map(c=>'"'+c.textContent.replaceAll('"','""')+'"').join(',')).join('\r\n')
+ let a=document.createElement('a');a.href=URL.createObjectURL(new Blob(['\ufeff'+csv]));a.download=historyMode?'history.csv':'inventory.csv';a.click()
+}
+refresh();setInterval(refresh,2000)
+</script>
